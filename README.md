@@ -18,7 +18,13 @@ Requires Python 3.9 or later.
 uv tool install git+https://github.com/dmcken/general_utils.git
 ```
 
-To upgrade later:
+To install a specific [release](https://github.com/dmcken/general_utils/releases) instead of the latest code:
+
+```bash
+uv tool install git+https://github.com/dmcken/general_utils.git@v0.1.1
+```
+
+To upgrade later (a pinned release stays put; install a newer tag with `--reinstall`):
 
 ```bash
 uv tool upgrade general-utils
@@ -201,7 +207,7 @@ The exit status is 1 if any subdirectory could not be archived, or the deletion 
 
 ## Development
 
-GitHub Actions runs the tests and ruff on every push and pull request.
+GitHub Actions runs the tests and ruff on every push and pull request. To make a release, bump `__version__` in `src/general_utils/__init__.py` and push to `main`; a `vX.Y.Z` tag and GitHub release are then created automatically.
 
 Run the tests from the repository root:
 
