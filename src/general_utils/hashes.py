@@ -6,7 +6,6 @@ import hashlib
 import logging
 import os
 
-
 logger = logging.getLogger(__name__)
 
 def check_hash_single(filename: str, checksum_suffix: str = 'sum',
@@ -22,6 +21,7 @@ def check_hash_single(filename: str, checksum_suffix: str = 'sum',
         bool: _description_
     """
     hashes = {}
+    saved_size = None
 
     try:
         sum_filename = f'{filename}.{checksum_suffix}'
@@ -44,6 +44,10 @@ def check_hash_single(filename: str, checksum_suffix: str = 'sum',
 
                 curr_algorithm = parts[0].strip().lower()
 
+                if curr_algorithm == 'size':
+                    saved_size = parts[1].strip()
+                    continue
+
                 if curr_algorithm not in hashlib.algorithms_available:
                     logger.error(f"Sorry but hash algorithm '{curr_algorithm}' is not available")
                     continue
@@ -58,6 +62,17 @@ def check_hash_single(filename: str, checksum_suffix: str = 'sum',
         return False
     except FileNotFoundError:
         logger.error(f"Checksum file '{sum_filename}' was not found")
+        return False
+
+    if not hashes:
+        logger.error(f"No usable hashes found in: {sum_filename}")
+        return False
+
+    if saved_size is not None and saved_size != str(os.path.getsize(filename)):
+        logger.warning(
+            f"Size mis-match found, '{filename}' is "
+            f"{os.path.getsize(filename)} bytes, should be {saved_size}"
+        )
         return False
 
     with open(filename, 'rb') as f:
@@ -79,10 +94,7 @@ def check_hash_single(filename: str, checksum_suffix: str = 'sum',
             )
             any_failed_matches = True
 
-    if any_failed_matches:
-        return False
-    else:
-        return True
+    return not any_failed_matches
 
 def create_sum_file(checksum_filename: str, checksums: dict, filesize: int) -> None:
     """Write the checksum data to disk.
@@ -97,10 +109,10 @@ def create_sum_file(checksum_filename: str, checksums: dict, filesize: int) -> N
             # Write the filesize
             checksum_file.write(f"SIZE : {filesize}\n")
             # Now write the hashes and the values
-            for hash_name,hash_data in checksums.items():
-                checksum_file.write(
-                    f"{hash_name.upper()} : {hash_data['hash_calculated']}\n"
-                )
+            checksum_file.writelines(
+                f"{hash_name.upper()} : {hash_data['hash_calculated']}\n"
+                for hash_name,hash_data in checksums.items()
+            )
     except Exception as exc:
         logger.error(
             f"Error writing checksum file '{checksum_filename}' - {exc}"
@@ -129,11 +141,11 @@ def calculate_hashes(filename: str,
     # to ensure a block fits in the CPU cache may be desirable.
     with open(filename, 'rb') as in_file:
         for block in iter(functools.partial(in_file.read, read_block_size), b''):
-            for _,hash_data in hashes.items():
+            for hash_data in hashes.values():
                 hash_data['hash_obj'].update(block)
 
     # Save the final hashes to the object for that algorithm.
-    for _,hash_data in hashes.items():
+    for hash_data in hashes.values():
         hash_data['hash_calculated'] = hash_data['hash_obj'].hexdigest()
 
     return hashes

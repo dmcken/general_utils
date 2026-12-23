@@ -3,14 +3,9 @@
 # System imports
 import argparse
 import glob
-import itertools
 import logging
 import os
-import pprint
 import shutil
-import subprocess
-import sys
-import traceback
 
 # Local imports
 import general_utils.archive
@@ -71,7 +66,7 @@ def hash_create() -> None:
 
     for curr_file in run_data['files']:
         try:
-            logging.info(f"Processing: {curr_file}")
+            logger.info(f"Processing: {curr_file}")
             checksum_filename = general_utils.hashes.check_checksum_file(
                 curr_file,
                 run_data['checksum_suffix']
@@ -83,12 +78,8 @@ def hash_create() -> None:
         # This is a last resort catcher, I want to catch and at least provide some
         # useful information before moving onto the next file.
         # pylint: disable=W0718
-        except Exception as exc:
-            logging.error(f"Error checksuming file '{curr_file}' - {exc}")
-            exc_type, exc_value, exc_traceback = sys.exc_info()
-            logger.error(pprint.pformat(
-                traceback.format_exception(exc_type, exc_value, exc_traceback)
-            ))
+        except Exception:
+            logger.exception(f"Error checksuming file '{curr_file}'")
 
 def hash_check() -> None:
     """Check hashes public CLI interface.
@@ -148,8 +139,6 @@ def compress_compare() -> None:
         config['compression'],
     )
 
-    return
-
 # Bulk CBZ - Start
 
 def parse_arguments_bulk_cbz() -> dict[str,str]:
@@ -174,22 +163,17 @@ def bulk_cbz() -> None:
     '''
     config = parse_arguments_bulk_cbz()
 
-
-    '''
-    import shutil
-
-    for curr_dir in d:
-        general_utils.archive.zipdir(curr_dir,zipFileExtension='cbz')
-        shutil.rmtree(curr_dir)
-    '''
-
-
     dirs_to_cbz = general_utils.utils.get_immediate_subdirectories(config['path'])
     for sub_dir in dirs_to_cbz:
         sub_dir_full_path = os.path.join(
             os.path.abspath(config['path']),
             sub_dir
         )
+        # A link to a directory can't be removed with rmtree, leave it alone.
+        if os.path.islink(sub_dir_full_path):
+            print(f"Skipping symlink: {sub_dir}")
+            continue
+
         sub_dir_entries = os.listdir(sub_dir_full_path)
         invalid_entries = False
         for curr_sub_entry in sub_dir_entries:
@@ -199,8 +183,7 @@ def bulk_cbz() -> None:
                 invalid_entries = True
                 break
 
-            _, f_ext = curr_sub_entry.rsplit('.',maxsplit=1)
-            f_ext = f_ext.lower()
+            f_ext = os.path.splitext(curr_sub_entry)[1].lstrip('.').lower()
             if f_ext not in ['bmp','gif','jpg','jpeg','pdf','png','txt','webp']:
                 print(f"Found unwanted file type: {curr_sub_entry}")
                 invalid_entries = True
@@ -211,7 +194,11 @@ def bulk_cbz() -> None:
             continue
 
         print(f"Dir: '{sub_dir}'", end=' ')
-        general_utils.archive.zipdir(sub_dir, file_ext = 'cbz')
+        try:
+            general_utils.archive.zipdir(sub_dir_full_path, file_ext = 'cbz')
+        except FileExistsError:
+            print(f"Skipped, '{sub_dir}.cbz' already exists")
+            continue
         shutil.rmtree(sub_dir_full_path)
         print("Done")
 

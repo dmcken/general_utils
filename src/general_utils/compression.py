@@ -1,13 +1,15 @@
 '''Compression based utilities'''
 
 # System imports
+from __future__ import annotations
+
 import datetime
 import itertools
 import logging
 import os
 import pprint
 import subprocess
-
+import tempfile
 
 # Global definitions
 logger = logging.getLogger(__name__)
@@ -15,7 +17,7 @@ logger = logging.getLogger(__name__)
 compression_algos = {
     'bzip2': {
         'ext': 'bz2',
-        'extra_args': ['-k'],
+        'extra_args': ['-c'],
         'params': {
             'compression level': [
                 '-1',
@@ -27,7 +29,7 @@ compression_algos = {
     # 'gzip': {},
     'xz': {
         'ext': 'xz',
-        'extra_args': ['-k'],
+        'extra_args': ['-c'],
         'params': {
             'compression level': [
                 '-1',
@@ -60,7 +62,7 @@ compression_algos = {
     },
     'zstd': {
         'ext': 'zst',
-        'extra_args': ['-T0','-k','-f'],
+        'extra_args': ['-T0','-c'],
         'params': {
             'compression level': [
                 '-1',
@@ -79,7 +81,7 @@ compression_algos = {
 }
 
 
-def compare_compression(filename: str, compression_algo: str = None) -> None:
+def compare_compression(filename: str, compression_algo: str | None = None) -> None:
     """Compare compression algorithms.
     """
 
@@ -87,39 +89,47 @@ def compare_compression(filename: str, compression_algo: str = None) -> None:
     print(f"Original file '{filename} => {orig_size:,}")
 
     for cmd,data in compression_algos.items():
-        if compression_algo is not None:
-            if cmd != compression_algo:
-                continue
+        if compression_algo is not None and cmd != compression_algo:
+            continue
 
         logger.info(f"Testing: {cmd} => {pprint.pformat(data['params'])}")
 
-        permutations = list(map(
-            lambda x: list(x),
-            itertools.product(*data['params'].values())
-        ))
+        permutations = [list(x) for x in itertools.product(*data['params'].values())]
         for curr_param_v in permutations:
             # Clean the parameter list
             cleaned_curr_param_v = list(filter(lambda x: x != '', curr_param_v))
-            output_fname = f"{filename}.{data['ext']}"
-            cli = [cmd]
-            cli.extend(data['extra_args'])
-            if 'output' in data:
-                cli.append(output_fname)
-            cli.extend([*cleaned_curr_param_v, filename ])
-            # print(f"CLI: {cli}")
 
-            start = datetime.datetime.now()
-            result = subprocess.run(cli, capture_output=True)
-            end = datetime.datetime.now()
+            # Work in a fresh directory (on the same filesystem as the input)
+            # so that no existing file can be touched.
+            with tempfile.TemporaryDirectory(
+                prefix='.compress_compare-',
+                dir=os.path.dirname(os.path.abspath(filename)),
+            ) as tmp_dir:
+                output_fname = os.path.join(tmp_dir, f"output.{data['ext']}")
+                to_stdout = 'output' not in data
+                cli = [cmd]
+                cli.extend(data['extra_args'])
+                if not to_stdout:
+                    cli.append(output_fname)
+                cli.extend([*cleaned_curr_param_v, filename ])
 
-            if result.returncode != 0:
-                logger.error(f"Error encoding: {cli}")
-                logger.error(f"stdout: {result.stdout}\nstderr: {result.stderr}")
+                start = datetime.datetime.now()
+                if to_stdout:
+                    with open(output_fname, 'wb') as out_file:
+                        result = subprocess.run(
+                            cli, stdout=out_file, stderr=subprocess.PIPE,
+                            check=False,
+                        )
+                else:
+                    result = subprocess.run(cli, capture_output=True, check=False)
+                end = datetime.datetime.now()
 
+                if result.returncode != 0:
+                    logger.error(f"Error encoding: {cli}")
+                    logger.error(f"stdout: {result.stdout}\nstderr: {result.stderr}")
+                    continue
 
-            curr_stat = os.stat(output_fname).st_size
+                curr_stat = os.stat(output_fname).st_size
+
             percentage = (float(curr_stat) / orig_size) * 100
             print(f"| {cmd} | {' , '.join(cleaned_curr_param_v)} | {curr_stat:,} | {percentage:.4f}% | {end - start} |")
-            os.remove(output_fname)
-
-    return
