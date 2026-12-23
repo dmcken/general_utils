@@ -8,6 +8,13 @@ import os
 
 logger = logging.getLogger(__name__)
 
+def available_algorithms() -> set[str]:
+    """Hash algorithms which can be used in checksum files.
+
+    The shake algorithms are excluded as they have no fixed digest length.
+    """
+    return {a for a in hashlib.algorithms_available if not a.startswith('shake')}
+
 def check_hash_single(filename: str, checksum_suffix: str = 'sum',
                  read_block_size: int = 1024 * 1024) -> bool:
     """Calculate_and_check_hashes for a single file.
@@ -48,7 +55,7 @@ def check_hash_single(filename: str, checksum_suffix: str = 'sum',
                     saved_size = parts[1].strip()
                     continue
 
-                if curr_algorithm not in hashlib.algorithms_available:
+                if curr_algorithm not in available_algorithms():
                     logger.error(f"Sorry but hash algorithm '{curr_algorithm}' is not available")
                     continue
 

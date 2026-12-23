@@ -17,7 +17,11 @@ def make(path):
 def run(monkeypatch, caplog, *args):
     monkeypatch.setattr(sys, 'argv', ['hash_check', *args])
     caplog.set_level(logging.INFO)
-    cli.hash_check()
+    try:
+        cli.hash_check()
+    except SystemExit as exc:
+        if exc.code == 2:
+            raise
     return [
         tuple(part.strip() for part in r.getMessage().split('=>'))
         for r in caplog.records if '=>' in r.getMessage()
@@ -54,4 +58,4 @@ def test_missing_file_does_not_stop_the_rest(tmp_path, monkeypatch, caplog):
 
     results = run(monkeypatch, caplog, 'a.iso', 'b.iso')
 
-    assert results == [('a.iso', 'False'), ('b.iso', 'True')]
+    assert results == [('a.iso', 'Missing'), ('b.iso', 'True')]

@@ -1,0 +1,23 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install compression tools
+        run: sudo apt-get update && sudo apt-get install -y bzip2 xz-utils p7zip-full zstd
+      - name: Run tests
+        run: uv run --no-project --python ${{ matrix.python-version }} --with-editable . --with pytest pytest

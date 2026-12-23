@@ -1,8 +1,12 @@
 # General utilities
 
+[![Tests](https://github.com/dmcken/general_utils/actions/workflows/tests.yml/badge.svg)](https://github.com/dmcken/general_utils/actions/workflows/tests.yml)
+[![Ruff](https://github.com/dmcken/general_utils/actions/workflows/ruff.yml/badge.svg)](https://github.com/dmcken/general_utils/actions/workflows/ruff.yml)
+
 Just some general utility tools:
 
 * Create and check checksums on files.
+* Find duplicate files.
 * Compare compression algorithms on a file.
 * Bulk convert directories into CBZ archives.
 
@@ -30,23 +34,35 @@ pip install -U git+https://github.com/dmcken/general_utils.git
 
 | Command | Purpose |
 | --- | --- |
-| [`hash_create`](#hash_create) | Write a checksum file for one or more files |
+| [`hash_create`](#hash_create) | Write checksum files |
 | [`hash_check`](#hash_check) | Verify files against their checksum files |
+| [`dupfind`](#dupfind) | Report files with identical content |
 | [`compress_compare`](#compress_compare) | Compare compression ratio and time for a file |
 | [`bulk_cbz`](#bulk_cbz) | Turn each subdirectory into a CBZ archive |
+
+Every command accepts `--help` and `--version`.
 
 ### hash_create
 
 ```
-hash_create filename [filename ...]
+hash_create [-a ALGORITHM] [-f] [-r] filename [filename ...]
 ```
 
-Writes `<filename>.sum` containing the file size and its MD5, SHA1, SHA256 and SHA512 hashes. Quoted glob patterns are expanded by the command itself. An existing `.sum` file is never overwritten; that file is reported as an error and the rest are still processed.
+Writes `<filename>.sum` containing the file size and hashes. Quoted glob patterns are expanded by the command itself.
+
+| Option | Effect |
+| --- | --- |
+| `-a`, `--algorithm` | Hash to calculate, may be repeated. Default: MD5, SHA1, SHA256 and SHA512 |
+| `-f`, `--force` | Replace existing `.sum` files |
+| `-r`, `--recursive` | Include subdirectories of any directory given |
+
+For a directory, every file in it except `.sum` files is processed, and files that already have a `.sum` are skipped, so it can be re-run to pick up new files. Naming a file that already has a `.sum` is an error unless `--force` is used.
 
 ```bash
 hash_create disk.qcow2
-hash_create image1.iso image2.iso
+hash_create -a sha256 image1.iso image2.iso
 hash_create '*.qcow2'
+hash_create -r /path/to/archive
 ```
 
 Example `disk.qcow2.sum` (long hashes shortened here):
@@ -59,25 +75,59 @@ SHA256 : 5af7b95208fdcff454bab3f5eddf567a...
 SHA512 : b5fd978b41dd6da3ce93ced1d2805ffd...
 ```
 
+The exit status is 1 if any file could not be processed.
+
 ### hash_check
 
 ```
-hash_check filename [filename ...]
+hash_check [-r] filename [filename ...]
 ```
 
-Checks each file against `<filename>.sum` and logs `True` or `False` for it. Give the data files, not the `.sum` files. Quoted glob patterns are expanded by the command itself.
+Checks each file against `<filename>.sum`. Give the data files, not the `.sum` files, or directories. Quoted glob patterns are expanded by the command itself.
+
+For a directory, every file is checked. Files with no `.sum`, and `.sum` files whose data file is gone, are reported as missing. Use `-r` to include subdirectories.
 
 ```bash
 hash_check disk.qcow2
-hash_check image1.iso image2.iso
 hash_check '*.iso'
+hash_check -r /path/to/archive
 ```
 
 ```
 ... - INFO - disk.qcow2                                    => True
+... - INFO - Summary: 1 passed, 0 failed, 0 missing
 ```
 
-A file is reported as `False` if its size or any hash differs, or if its `.sum` file is missing or lists no usable hashes.
+A file is `False` if its size or any hash differs, or its `.sum` file lists no usable hashes.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Every file passed |
+| 1 | A file failed or was missing, or there was nothing to check |
+| 2 | Invalid arguments |
+
+### dupfind
+
+```
+dupfind [-r] [path ...]
+```
+
+Lists sets of files with identical content, compared by size and then SHA256. It only reports: nothing is changed or deleted. The default path is the current directory, and `-r` includes subdirectories. Symlinks are ignored, and hard links to the same file are counted once.
+
+```bash
+dupfind
+dupfind -r ~/Pictures /mnt/backup
+```
+
+```
+Duplicate hash: 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03
+  ./copy.txt
+  ./original.txt
+
+1 set(s) of duplicates found
+```
+
+The exit status is 1 if anything could not be read, and 0 otherwise, whether or not duplicates were found.
 
 ### compress_compare
 
@@ -106,19 +156,24 @@ Output is written to a temporary directory next to the input, which needs to be 
 ### bulk_cbz
 
 ```
-bulk_cbz path
+bulk_cbz [-n] [-k] path
 ```
 
-For each immediate subdirectory of `path`, creates `<path>/<subdirectory>.cbz` and then **deletes the subdirectory**.
+For each immediate subdirectory of `path`, creates `<path>/<subdirectory>.cbz`, checks that the archive is intact and complete, and then **deletes the subdirectory**.
+
+| Option | Effect |
+| --- | --- |
+| `-n`, `--dry-run` | Show what would be done without changing anything |
+| `-k`, `--keep` | Keep the subdirectories |
 
 ```bash
+bulk_cbz --dry-run /path/to/comics
 bulk_cbz /path/to/comics
 ```
 
 ```
 Dir: 'Issue 01' Done
-Found unwanted file type: notes.doc
-Skipping dir: Issue 02
+Skipping dir: 'Issue 02' (unwanted file type: notes.doc)
 ```
 
 A subdirectory is skipped, and left in place, if:
@@ -128,7 +183,11 @@ A subdirectory is skipped, and left in place, if:
 * it contains a file whose extension is not `bmp`, `gif`, `jpg`, `jpeg`, `pdf`, `png`, `txt` or `webp`;
 * a `.cbz` of the same name already exists.
 
+The exit status is 1 if any subdirectory could not be archived. Skipped ones don't count.
+
 ## Development
+
+GitHub Actions runs the tests and ruff on every push and pull request.
 
 Run the tests from the repository root:
 
@@ -139,9 +198,9 @@ uv run --no-project --with-editable . --with pytest pytest
 Lint with [ruff](https://docs.astral.sh/ruff/):
 
 ```bash
-uvx ruff check .
+uvx ruff@0.17.8 check .
 ```
 
 ## Notes
 
-* [Finding duplicate files](src/general_utils/README_DUPFIND.md)
+* [Finding duplicate files with shell tools](src/general_utils/README_DUPFIND.md)

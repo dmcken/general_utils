@@ -1,60 +1,40 @@
 '''CLI functions'''
 
 # System imports
+from __future__ import annotations
+
 import argparse
 import glob
 import logging
 import os
 import shutil
+import sys
+import zipfile
 
 # Local imports
+import general_utils
 import general_utils.archive
 import general_utils.compression
+import general_utils.dupfind
 import general_utils.hashes
 import general_utils.utils
 
 # CLI Functions
 logger = logging.getLogger(__name__)
 
-def expand_filenames(filenames: list[str]) -> list[str]:
-    """Expand any glob patterns in a list of filenames.
+DEFAULT_HASHES = ['md5','sha1','sha256','sha512']
+CHECKSUM_SUFFIX = 'sum'
+CBZ_EXTENSIONS = ['bmp','gif','jpg','jpeg','pdf','png','txt','webp']
 
-    A name of an existing file is used as is, even if it has glob characters.
+def new_parser(prog: str, description: str) -> argparse.ArgumentParser:
+    """Create an argument parser with the options common to all commands.
     """
-    matched_files = []
-    for file in filenames:
-        if not os.path.exists(file) and glob.escape(file) != file:
-            # There are glob pattern chars in the string
-            matched_files.extend(glob.glob(file))
-        else:
-            matched_files.append(file)
-
-    return matched_files
-
-def parse_arguments_create_hashes() -> dict:
-    '''Parse arguments and return a config object with appropriate defaults.
-    '''
-    default_hashes = ['md5','sha1','sha256','sha512']
-    default_checksum_suffix = 'sum'
-
-    parser = argparse.ArgumentParser(
-        prog='CreateHashes',
-        description='Generate hashes for the specified file.',
+    parser = argparse.ArgumentParser(prog=prog, description=description)
+    parser.add_argument(
+        '--version', action='version',
+        version=f"%(prog)s {general_utils.__version__}",
     )
-    parser.add_argument('filename', nargs='+')
-    #TODO: add option to specify hashes.
-    #TODO: add option to override checksum output filename.
-    args = parser.parse_args()
-
-    return {
-        'hashes': default_hashes,
-        'files': expand_filenames(args.filename),
-        'checksum_suffix': default_checksum_suffix,
-    }
-
-def common_args() -> None:
-    """Common cli arguments.
-    """
+    return parser
 
 def setup_cli_logging() -> None:
     """Common logging setup function.
@@ -64,62 +44,220 @@ def setup_cli_logging() -> None:
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
     )
 
+def expand_filenames(filenames: list[str]) -> list[str]:
+    """Expand any glob patterns in a list of filenames.
+
+    A name of an existing file is used as is, even if it has glob characters.
+    A pattern that matches nothing is kept, so that it gets reported.
+    """
+    matched_files = []
+    for file in filenames:
+        if not os.path.exists(file) and glob.escape(file) != file:
+            # There are glob pattern chars in the string
+            matched_files.extend(sorted(glob.glob(file)) or [file])
+        else:
+            matched_files.append(file)
+
+    return matched_files
+
+# Hashing - Start
+
+def hash_algorithm(name: str) -> str:
+    """Validate a hash algorithm name supplied on the command line.
+    """
+    name = name.lower()
+    if name not in general_utils.hashes.available_algorithms():
+        raise argparse.ArgumentTypeError(
+            f"'{name}' is not one of: "
+            f"{', '.join(sorted(general_utils.hashes.available_algorithms()))}"
+        )
+    return name
+
+def parse_arguments_create_hashes() -> argparse.Namespace:
+    '''Parse arguments for creating hashes.
+    '''
+    parser = new_parser('hash_create', 'Generate checksum files.')
+    parser.add_argument('filename', nargs='+', help="Files or directories")
+    parser.add_argument(
+        '-a', '--algorithm', action='append', type=hash_algorithm,
+        help=f"Hash to calculate, may be repeated. Default: {', '.join(DEFAULT_HASHES)}",
+    )
+    parser.add_argument(
+        '-f', '--force', action='store_true',
+        help="Replace existing checksum files",
+    )
+    parser.add_argument(
+        '-r', '--recursive', action='store_true',
+        help="Include the subdirectories of any directory given",
+    )
+    return parser.parse_args()
+
+def create_one(filename: str, algorithms: list[str], force: bool) -> None:
+    """Create the checksum file for a single file.
+    """
+    logger.info(f"Processing: {filename}")
+    checksum_filename = f"{filename}.{CHECKSUM_SUFFIX}"
+    if not force:
+        general_utils.hashes.check_checksum_file(filename, CHECKSUM_SUFFIX)
+
+    hashes = general_utils.hashes.calculate_hashes(filename, algorithms)
+    general_utils.hashes.create_sum_file(
+        checksum_filename, hashes, os.path.getsize(filename)
+    )
+
 def hash_create() -> None:
     """Create hashes public CLI interface.
+
+    Exits with status 1 if any file could not be processed.
     """
     setup_cli_logging()
 
-    run_data = parse_arguments_create_hashes()
+    args = parse_arguments_create_hashes()
+    algorithms = list(dict.fromkeys(args.algorithm or DEFAULT_HASHES))
+    counts = {'created': 0, 'skipped': 0, 'failed': 0}
 
-    for curr_file in run_data['files']:
-        try:
-            logger.info(f"Processing: {curr_file}")
-            checksum_filename = general_utils.hashes.check_checksum_file(
-                curr_file,
-                run_data['checksum_suffix']
-            )
+    def walk_error(exc: OSError) -> None:
+        logger.error(f"Unable to read directory - {exc}")
+        counts['failed'] += 1
 
-            hashes = general_utils.hashes.calculate_hashes(curr_file, run_data['hashes'])
-            filesize = os.path.getsize(curr_file)
-            general_utils.hashes.create_sum_file(checksum_filename, hashes, filesize)
-        # This is a last resort catcher, I want to catch and at least provide some
-        # useful information before moving onto the next file.
-        # pylint: disable=W0718
-        except Exception:
-            logger.exception(f"Error checksuming file '{curr_file}'")
+    for name in expand_filenames(args.filename):
+        in_directory = os.path.isdir(name)
+        if in_directory:
+            files = [
+                f for f in general_utils.utils.list_files(name, args.recursive, walk_error)
+                if not f.endswith(f".{CHECKSUM_SUFFIX}")
+            ]
+        else:
+            files = [name]
 
-def parse_arguments_check_hashes() -> dict:
+        for curr_file in files:
+            # In a directory, files already done are skipped so it can be re-run.
+            if in_directory and not args.force \
+                    and os.path.exists(f"{curr_file}.{CHECKSUM_SUFFIX}"):
+                counts['skipped'] += 1
+                continue
+
+            try:
+                create_one(curr_file, algorithms, args.force)
+                counts['created'] += 1
+            # This is a last resort catcher, I want to catch and at least provide
+            # some useful information before moving onto the next file.
+            # pylint: disable=W0718
+            except Exception:
+                logger.exception(f"Error checksuming file '{curr_file}'")
+                counts['failed'] += 1
+
+    logger.info("Summary: " + ", ".join(f"{v} {k}" for k,v in counts.items()))
+    if counts['failed']:
+        sys.exit(1)
+
+def parse_arguments_check_hashes() -> argparse.Namespace:
     '''Parse arguments for checking hashes.
     '''
-    parser = argparse.ArgumentParser(
-        prog='CheckHashes',
-        description='Check files against their checksum files.',
+    parser = new_parser('hash_check', 'Check files against their checksum files.')
+    parser.add_argument('filename', nargs='+', help="Files or directories")
+    parser.add_argument(
+        '-r', '--recursive', action='store_true',
+        help="Include the subdirectories of any directory given",
     )
-    parser.add_argument('filename', nargs='+', help="Files to check")
-    args = parser.parse_args()
+    return parser.parse_args()
 
-    return {
-        'files': expand_filenames(args.filename),
-    }
+def files_to_check(directory: str, recursive: bool, walk_error) -> list[str]:
+    """List the data files to check in a directory.
+
+    Includes files which only have a checksum file left, so that they are
+    reported as missing.
+    """
+    suffix = f".{CHECKSUM_SUFFIX}"
+    files = general_utils.utils.list_files(directory, recursive, walk_error)
+    return sorted({f.removesuffix(suffix) for f in files})
+
+def check_one(filename: str) -> str:
+    """Check a single file.
+
+    Returns:
+        str: 'passed', 'failed' or 'missing'
+    """
+    sum_filename = f"{filename}.{CHECKSUM_SUFFIX}"
+    missing = [f for f in [filename, sum_filename] if not os.path.isfile(f)]
+    if missing:
+        logger.error(f"File not found: {', '.join(missing)}")
+        return 'missing'
+
+    try:
+        if general_utils.hashes.check_hash_single(filename, CHECKSUM_SUFFIX):
+            return 'passed'
+    except (OSError, UnicodeError) as exc:
+        logger.error(f"Unable to read '{filename}' - {exc}")
+
+    return 'failed'
 
 def hash_check() -> None:
     """Check hashes public CLI interface.
+
+    Exits with status 1 unless every file passes.
     """
     setup_cli_logging()
 
-    run_data = parse_arguments_check_hashes()
+    args = parse_arguments_check_hashes()
+    counts = {'passed': 0, 'failed': 0, 'missing': 0}
+    labels = {'passed': 'True', 'failed': 'False', 'missing': 'Missing'}
 
-    if not run_data['files']:
-        logger.warning("No files to check")
+    def walk_error(exc: OSError) -> None:
+        logger.error(f"Unable to read directory - {exc}")
+        counts['failed'] += 1
 
-    for curr_file in run_data['files']:
-        try:
-            res = general_utils.hashes.check_hash_single(curr_file)
-        except OSError as exc:
-            logger.error(f"Unable to read '{curr_file}' - {exc}")
-            res = False
-        logger.info(f"{curr_file:<45} => {res}")
+    for name in expand_filenames(args.filename):
+        if os.path.isdir(name):
+            files = files_to_check(name, args.recursive, walk_error)
+        else:
+            files = [name]
 
+        for curr_file in files:
+            result = check_one(curr_file)
+            counts[result] += 1
+            logger.info(f"{curr_file:<45} => {labels[result]}")
+
+    logger.info("Summary: " + ", ".join(f"{v} {k}" for k,v in counts.items()))
+    if counts['failed'] or counts['missing'] or not counts['passed']:
+        sys.exit(1)
+
+# Duplicate finder - Start
+
+def dupfind() -> None:
+    """Report files with identical content. Nothing is changed or deleted.
+
+    Exits with status 1 if anything could not be read.
+    """
+    parser = new_parser('dupfind', 'Report files with identical content.')
+    parser.add_argument('path', nargs='*', default=['.'], help="Files or directories")
+    parser.add_argument(
+        '-r', '--recursive', action='store_true',
+        help="Include subdirectories",
+    )
+    args = parser.parse_args()
+    setup_cli_logging()
+
+    errors = []
+
+    def on_error(exc: OSError) -> None:
+        logger.error(f"Unable to read - {exc}")
+        errors.append(exc)
+
+    groups = general_utils.dupfind.find_duplicates(
+        expand_filenames(args.path), args.recursive, on_error
+    )
+    for digest, files in groups.items():
+        print(f"Duplicate hash: {digest}")
+        for curr_file in files:
+            print(f"  {curr_file}")
+        print()
+    print(f"{len(groups)} set(s) of duplicates found")
+
+    if errors:
+        sys.exit(1)
+
+# Compress compare - Start
 
 def parse_arguments_compress_compare() -> dict:
     """Parse arguments for compression checks.
@@ -130,27 +268,23 @@ def parse_arguments_compress_compare() -> dict:
 
     available_algos = general_utils.compression.compression_algos.keys()
 
-    parser = argparse.ArgumentParser(
-        prog='Compression comparison checks',
-        description='Calculate compression values for various algorithms for the specified file.',
+    parser = new_parser(
+        'compress_compare',
+        'Calculate compression values for various algorithms for the specified file.',
     )
     parser.add_argument('filename')
     parser.add_argument(
         '-c','--compression',
-        choices=[None,*available_algos],
+        choices=list(available_algos),
         default=None,
-        help=f"Compression options: {', '.join(available_algos)}"
+        help=f"Compression options: {', '.join(available_algos)}. Default: all"
     )
-    # TODO: Add compression algorithm - defaults to all
     args = parser.parse_args()
 
     return {
         'compression': args.compression,
         'filename': args.filename,
-        'tmp': '/dev/shm'
     }
-
-# Compress compare - Start
 
 def compress_compare() -> None:
     """Check compression algorithms.
@@ -167,66 +301,70 @@ def compress_compare() -> None:
 
 # Bulk CBZ - Start
 
-def parse_arguments_bulk_cbz() -> dict[str,str]:
+def parse_arguments_bulk_cbz() -> argparse.Namespace:
     """Parse arguments for bulk cbz.
-
-    Returns:
-        dict[str,str]: configuration parameters.
     """
-    parser = argparse.ArgumentParser(
-        prog='Bulk cbz',
-        description='',
+    parser = new_parser('bulk_cbz', 'Turn each subdirectory into a CBZ archive.')
+    parser.add_argument('path', help="Path to folders to cbz")
+    parser.add_argument(
+        '-n', '--dry-run', action='store_true',
+        help="Show what would be done without changing anything",
     )
-    parser.add_argument('path', type=str, default='.', help="Path to folders to cbz")
-    args = parser.parse_args()
+    parser.add_argument(
+        '-k', '--keep', action='store_true',
+        help="Keep the directories after archiving them",
+    )
+    return parser.parse_args()
 
-    return {
-        'path': args.path,
-    }
+def cbz_skip_reason(directory: str) -> str | None:
+    """Why a directory should not be archived, None if it can be.
+    """
+    # A link to a directory can't be removed with rmtree, leave it alone.
+    if os.path.islink(directory):
+        return "symlink"
+
+    for entry in sorted(os.listdir(directory)):
+        if os.path.isdir(os.path.join(directory, entry)):
+            return f"contains a sub directory: {entry}"
+
+        extension = os.path.splitext(entry)[1].lstrip('.').lower()
+        if extension not in CBZ_EXTENSIONS:
+            return f"unwanted file type: {entry}"
+
+    if os.path.lexists(f"{directory}.cbz"):
+        return f"'{os.path.basename(directory)}.cbz' already exists"
+
+    return None
 
 def bulk_cbz() -> None:
     '''Bulk CBZ directories.
+
+    Exits with status 1 if any directory could not be archived.
     '''
-    config = parse_arguments_bulk_cbz()
+    args = parse_arguments_bulk_cbz()
+    failed = False
 
-    dirs_to_cbz = general_utils.utils.get_immediate_subdirectories(config['path'])
-    for sub_dir in dirs_to_cbz:
-        sub_dir_full_path = os.path.join(
-            os.path.abspath(config['path']),
-            sub_dir
-        )
-        # A link to a directory can't be removed with rmtree, leave it alone.
-        if os.path.islink(sub_dir_full_path):
-            print(f"Skipping symlink: {sub_dir}")
-            continue
-
-        sub_dir_entries = os.listdir(sub_dir_full_path)
-        invalid_entries = False
-        for curr_sub_entry in sub_dir_entries:
-            entry_path = os.path.join(sub_dir_full_path, curr_sub_entry)
-            if os.path.isdir(entry_path):
-                print("Found sub directory")
-                invalid_entries = True
-                break
-
-            f_ext = os.path.splitext(curr_sub_entry)[1].lstrip('.').lower()
-            if f_ext not in ['bmp','gif','jpg','jpeg','pdf','png','txt','webp']:
-                print(f"Found unwanted file type: {curr_sub_entry}")
-                invalid_entries = True
-                break
-
-        if invalid_entries:
-            print(f"Skipping dir: {sub_dir}")
-            continue
-
-        print(f"Dir: '{sub_dir}'", end=' ')
+    for sub_dir in general_utils.utils.get_immediate_subdirectories(args.path):
+        full_path = os.path.join(os.path.abspath(args.path), sub_dir)
         try:
-            general_utils.archive.zipdir(sub_dir_full_path, file_ext = 'cbz')
-        except FileExistsError:
-            print(f"Skipped, '{sub_dir}.cbz' already exists")
-            continue
-        shutil.rmtree(sub_dir_full_path)
-        print("Done")
+            reason = cbz_skip_reason(full_path)
+            if reason:
+                print(f"Skipping dir: '{sub_dir}' ({reason})")
+                continue
 
-if __name__ == '__main__':
-    hash_check()
+            if args.dry_run:
+                action = "keep" if args.keep else "delete"
+                print(f"Would create '{sub_dir}.cbz' and {action} '{sub_dir}'")
+                continue
+
+            general_utils.archive.zipdir(full_path, file_ext='cbz')
+            general_utils.archive.verify_zip(f"{full_path}.cbz", full_path)
+            if not args.keep:
+                shutil.rmtree(full_path)
+            print(f"Dir: '{sub_dir}' Done")
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            print(f"Error with dir '{sub_dir}': {exc}")
+            failed = True
+
+    if failed:
+        sys.exit(1)

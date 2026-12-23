@@ -86,3 +86,36 @@ def zipdir(dir_path: str, output_zip_file: str | None = None,
         # Don't leave a partial archive behind.
         os.remove(output_zip_file)
         raise
+
+def verify_zip(zip_file: str, dir_path: str) -> None:
+    """Check that an archive holds every file of a flat directory.
+
+    The archive is removed if it does not, so that it can't be mistaken for a
+    good one.
+
+    Args:
+        zip_file (str): Archive to check.
+        dir_path (str): Directory it was made from.
+
+    Raises:
+        zipfile.BadZipFile: The archive is corrupt or incomplete.
+    """
+    try:
+        with zipfile.ZipFile(zip_file) as archive:
+            bad_file = archive.testzip()
+            if bad_file:
+                raise zipfile.BadZipFile(f"Corrupt entry in archive: {bad_file}")
+
+            archived = {
+                os.path.basename(info.filename): info.file_size
+                for info in archive.infolist() if not info.is_dir()
+            }
+
+        expected = {
+            entry.name: entry.stat().st_size for entry in os.scandir(dir_path)
+        }
+        if archived != expected:
+            raise zipfile.BadZipFile(f"Archive does not match directory: {dir_path}")
+    except BaseException:
+        os.remove(zip_file)
+        raise

@@ -18,7 +18,7 @@ dynamic=["version"]
 authors = [
   { name="David Mc Ken", email="david.mcken@codepro.guru" },
 ]
-description="Video processing utilities"
+description="Utilities for checksums, duplicate files, compression comparison and CBZ archives"
 requires-python = ">=3.9"
 classifiers = [
   "Programming Language :: Python :: 3",
@@ -37,6 +37,7 @@ Issues = "https://github.com/dmcken/general_utils/issues"
 [project.scripts]
 bulk_cbz          = "general_utils.cli:bulk_cbz"
 compress_compare  = "general_utils.cli:compress_compare"
+dupfind           = "general_utils.cli:dupfind"
 hash_check        = "general_utils.cli:hash_check"
 hash_create       = "general_utils.cli:hash_create"
 
