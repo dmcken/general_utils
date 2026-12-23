@@ -31,7 +31,7 @@ pip install -U git+https://github.com/dmcken/general_utils.git
 | Command | Purpose |
 | --- | --- |
 | [`hash_create`](#hash_create) | Write a checksum file for one or more files |
-| [`hash_check`](#hash_check) | Verify `*.qcow2` files against their checksum files |
+| [`hash_check`](#hash_check) | Verify files against their checksum files |
 | [`compress_compare`](#compress_compare) | Compare compression ratio and time for a file |
 | [`bulk_cbz`](#bulk_cbz) | Turn each subdirectory into a CBZ archive |
 
@@ -62,14 +62,16 @@ SHA512 : b5fd978b41dd6da3ce93ced1d2805ffd...
 ### hash_check
 
 ```
-hash_check
+hash_check [filename ...]
 ```
 
-Takes no arguments. It checks every `*.qcow2` file in the current directory against `<filename>.sum` and logs `True` or `False` for each.
+Checks each file against `<filename>.sum` and logs `True` or `False` for it. Give the data files, not the `.sum` files. Quoted glob patterns are expanded by the command itself. With no arguments it checks every `*.qcow2` file in the current directory.
 
 ```bash
-cd /path/to/images
-hash_check
+hash_check disk.qcow2
+hash_check image1.iso image2.iso
+hash_check '*.iso'
+cd /path/to/images && hash_check    # all *.qcow2 files
 ```
 
 ```

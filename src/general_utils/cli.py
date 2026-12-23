@@ -16,6 +16,21 @@ import general_utils.utils
 # CLI Functions
 logger = logging.getLogger(__name__)
 
+def expand_filenames(filenames: list[str]) -> list[str]:
+    """Expand any glob patterns in a list of filenames.
+
+    A name of an existing file is used as is, even if it has glob characters.
+    """
+    matched_files = []
+    for file in filenames:
+        if not os.path.exists(file) and glob.escape(file) != file:
+            # There are glob pattern chars in the string
+            matched_files.extend(glob.glob(file))
+        else:
+            matched_files.append(file)
+
+    return matched_files
+
 def parse_arguments_create_hashes() -> dict:
     '''Parse arguments and return a config object with appropriate defaults.
     '''
@@ -31,17 +46,9 @@ def parse_arguments_create_hashes() -> dict:
     #TODO: add option to override checksum output filename.
     args = parser.parse_args()
 
-    matched_files = []
-    for file in args.filename:
-        if glob.escape(file) != file:
-            # There are glob pattern chars in the string
-            matched_files.extend(glob.glob(file))
-        else:
-            matched_files.append(file)
-
     return {
         'hashes': default_hashes,
-        'files': matched_files,
+        'files': expand_filenames(args.filename),
         'checksum_suffix': default_checksum_suffix,
     }
 
@@ -81,17 +88,40 @@ def hash_create() -> None:
         except Exception:
             logger.exception(f"Error checksuming file '{curr_file}'")
 
+def parse_arguments_check_hashes() -> dict:
+    '''Parse arguments for checking hashes.
+    '''
+    parser = argparse.ArgumentParser(
+        prog='CheckHashes',
+        description='Check files against their checksum files.',
+    )
+    parser.add_argument(
+        'filename',
+        nargs='*',
+        help="Files to check, defaults to *.qcow2",
+    )
+    args = parser.parse_args()
+
+    return {
+        'files': expand_filenames(args.filename or ['*.qcow2']),
+    }
+
 def hash_check() -> None:
     """Check hashes public CLI interface.
     """
     setup_cli_logging()
 
-    #sw_updates = glob.glob('*.ova')
-    sw_updates = glob.glob('*.qcow2')
-    #sw_updates = glob.glob('*.tgz')
-    #sw_updates = glob.glob('*.vhd')
-    for curr_file in sw_updates:
-        res = general_utils.hashes.check_hash_single(curr_file)
+    run_data = parse_arguments_check_hashes()
+
+    if not run_data['files']:
+        logger.warning("No files to check")
+
+    for curr_file in run_data['files']:
+        try:
+            res = general_utils.hashes.check_hash_single(curr_file)
+        except OSError as exc:
+            logger.error(f"Unable to read '{curr_file}' - {exc}")
+            res = False
         logger.info(f"{curr_file:<45} => {res}")
 
 
