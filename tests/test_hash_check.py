@@ -32,7 +32,6 @@ def files(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(('args', 'expected'), [
-    ([], ['c.qcow2']),
     (['a.iso', 'c.qcow2'], ['a.iso', 'c.qcow2']),
     (['[ab].iso'], ['a.iso', 'b.iso']),
     (['d [1].iso'], ['d [1].iso']),
@@ -41,6 +40,13 @@ def test_selects_files(monkeypatch, caplog, args, expected):
     results = run(monkeypatch, caplog, *args)
 
     assert sorted(results) == [(name, 'True') for name in expected]
+
+
+def test_filename_is_required(monkeypatch, caplog):
+    with pytest.raises(SystemExit) as exc:
+        run(monkeypatch, caplog)
+
+    assert exc.value.code == 2
 
 
 def test_missing_file_does_not_stop_the_rest(tmp_path, monkeypatch, caplog):

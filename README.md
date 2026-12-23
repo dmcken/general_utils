@@ -62,16 +62,15 @@ SHA512 : b5fd978b41dd6da3ce93ced1d2805ffd...
 ### hash_check
 
 ```
-hash_check [filename ...]
+hash_check filename [filename ...]
 ```
 
-Checks each file against `<filename>.sum` and logs `True` or `False` for it. Give the data files, not the `.sum` files. Quoted glob patterns are expanded by the command itself. With no arguments it checks every `*.qcow2` file in the current directory.
+Checks each file against `<filename>.sum` and logs `True` or `False` for it. Give the data files, not the `.sum` files. Quoted glob patterns are expanded by the command itself.
 
 ```bash
 hash_check disk.qcow2
 hash_check image1.iso image2.iso
 hash_check '*.iso'
-cd /path/to/images && hash_check    # all *.qcow2 files
 ```
 
 ```

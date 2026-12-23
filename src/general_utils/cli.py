@@ -95,15 +95,11 @@ def parse_arguments_check_hashes() -> dict:
         prog='CheckHashes',
         description='Check files against their checksum files.',
     )
-    parser.add_argument(
-        'filename',
-        nargs='*',
-        help="Files to check, defaults to *.qcow2",
-    )
+    parser.add_argument('filename', nargs='+', help="Files to check")
     args = parser.parse_args()
 
     return {
-        'files': expand_filenames(args.filename or ['*.qcow2']),
+        'files': expand_filenames(args.filename),
     }
 
 def hash_check() -> None:
