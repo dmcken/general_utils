@@ -18,22 +18,46 @@ Requires Python 3.9 or later.
 uv tool install git+https://github.com/dmcken/general_utils.git
 ```
 
-To install a specific [release](https://github.com/dmcken/general_utils/releases) instead of the latest code:
-
-```bash
-uv tool install git+https://github.com/dmcken/general_utils.git@v0.1.1
-```
-
-To upgrade later (a pinned release stays put; install a newer tag with `--reinstall`):
+To upgrade later:
 
 ```bash
 uv tool upgrade general-utils
 ```
 
-Or with pip:
+### Pinning to a release
+
+By default you get the latest code on `main`. To stay on a known version, add the tag of a [release](https://github.com/dmcken/general_utils/releases) to the URL. The same command works for a new install and for an existing one:
+
+```bash
+uv tool install git+https://github.com/dmcken/general_utils.git@v0.1.1
+```
+
+While pinned, `uv tool upgrade general-utils` keeps you on that release.
+
+To move to another release, run the install command again with its tag. To go back to following `main`, run it without a tag:
+
+```bash
+uv tool install git+https://github.com/dmcken/general_utils.git
+```
+
+To see which version is installed:
+
+```bash
+uv tool list
+```
+
+### Using pip instead
+
+To install or upgrade with pip:
 
 ```bash
 pip install -U git+https://github.com/dmcken/general_utils.git
+```
+
+To pin a release, add its tag:
+
+```bash
+pip install git+https://github.com/dmcken/general_utils.git@v0.1.1
 ```
 
 ## Commands
