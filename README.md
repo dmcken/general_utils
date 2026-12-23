@@ -58,6 +58,8 @@ Writes `<filename>.sum` containing the file size and hashes. Quoted glob pattern
 
 Only regular files are read, and a `.sum` file which is a symlink is never written to.
 
+Symlinks found in a directory are skipped; name one directly to hash the file it points to.
+
 For a directory, every file in it except `.sum` files is processed, and files that already have a `.sum` are skipped, so it can be re-run to pick up new files. Naming a file that already has a `.sum` is an error unless `--force` is used.
 
 ```bash
@@ -88,6 +90,8 @@ hash_check [-r] filename [filename ...]
 Checks each file against `<filename>.sum`. Give the data files, not the `.sum` files, or directories. Quoted glob patterns are expanded by the command itself.
 
 For a directory, every file is checked. Files with no `.sum`, and `.sum` files whose data file is gone, are reported as missing. Use `-r` to include subdirectories.
+
+Symlinks found in a directory are skipped with a warning, and a `.sum` file which is a symlink counts as failed. Name a file directly to follow links.
 
 ```bash
 hash_check disk.qcow2

@@ -150,6 +150,12 @@ def hash_create() -> None:
 
         for curr_file in files:
             if in_directory:
+                # A link found while scanning may lead outside the directory.
+                if os.path.islink(curr_file):
+                    logger.warning(f"Skipping symlink: {curr_file}")
+                    counts['skipped'] += 1
+                    continue
+
                 if not os.path.isfile(curr_file):
                     logger.warning(f"Skipping, not a regular file: {curr_file}")
                     counts['skipped'] += 1
@@ -225,7 +231,7 @@ def hash_check() -> None:
     setup_cli_logging()
 
     args = parse_arguments_check_hashes()
-    counts = {'passed': 0, 'failed': 0, 'missing': 0}
+    counts = {'passed': 0, 'failed': 0, 'missing': 0, 'skipped': 0}
     labels = {'passed': 'True', 'failed': 'False', 'missing': 'Missing'}
 
     def walk_error(exc: OSError) -> None:
@@ -233,13 +239,26 @@ def hash_check() -> None:
         counts['failed'] += 1
 
     for name in expand_filenames(args.filename):
-        if os.path.isdir(name):
+        in_directory = os.path.isdir(name)
+        if in_directory:
             files = files_to_check(name, args.recursive, walk_error)
         else:
             files = [name]
 
         for curr_file in files:
-            result = check_one(curr_file)
+            # Links found while scanning may lead outside the directory.
+            if in_directory and os.path.islink(curr_file):
+                logger.warning(f"Skipping symlink: {curr_file}")
+                counts['skipped'] += 1
+                continue
+
+            sum_file = f"{curr_file}.{CHECKSUM_SUFFIX}"
+            if in_directory and os.path.islink(sum_file):
+                # Not read, as errors quote lines from the file.
+                logger.error(f"Checksum file is a symlink: {sum_file}")
+                result = 'failed'
+            else:
+                result = check_one(curr_file)
             counts[result] += 1
             logger.info(f"{curr_file:<45} => {labels[result]}")
 

@@ -122,3 +122,47 @@ def test_compression_odd_names(tmp_path, monkeypatch, capsys, algo, name):
     assert rows
     # Only the highly compressible file was compressed.
     assert all(int(r.split('|')[3].replace(',', '')) < 2000 for r in rows)
+
+
+@pytest.fixture
+def linked(tmp_path):
+    '''A directory with links to a file outside it, and a broken link.'''
+    outside = tmp_path / 'outside'
+    outside.write_text('secret')
+    data = tmp_path / 'data'
+    data.mkdir()
+    (data / 'real').write_text('x')
+    (data / 'link').symlink_to(outside)
+    (data / 'broken').symlink_to(tmp_path / 'nowhere')
+    return data
+
+
+def test_directory_create_skips_symlinks(linked, monkeypatch):
+    assert run(monkeypatch, 'hash_create', '-r', linked) == 0
+    assert sorted(p.name for p in linked.glob('*.sum')) == ['real.sum']
+
+
+def test_directory_check_skips_symlinks(linked, monkeypatch, caplog):
+    assert run(monkeypatch, 'hash_create', linked) == 0
+
+    with caplog.at_level(logging.INFO):
+        assert run(monkeypatch, 'hash_check', '-r', linked) == 0
+    assert '1 passed, 0 failed, 0 missing, 2 skipped' in caplog.text
+
+
+def test_directory_check_does_not_read_linked_sum(linked, monkeypatch, caplog):
+    (linked / 'real.sum').symlink_to(linked.parent / 'outside')
+
+    assert run(monkeypatch, 'hash_check', linked) == 1
+    assert 'secret' not in caplog.text
+
+
+def test_only_symlinks_is_not_a_pass(linked, monkeypatch):
+    (linked / 'real').unlink()
+
+    assert run(monkeypatch, 'hash_check', linked) == 1
+
+
+def test_named_symlink_is_followed(linked, monkeypatch):
+    assert run(monkeypatch, 'hash_create', linked / 'link') == 0
+    assert run(monkeypatch, 'hash_check', linked / 'link') == 0
