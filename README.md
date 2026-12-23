@@ -40,7 +40,7 @@ pip install -U git+https://github.com/dmcken/general_utils.git
 | [`compress_compare`](#compress_compare) | Compare compression ratio and time for a file |
 | [`bulk_cbz`](#bulk_cbz) | Turn each subdirectory into a CBZ archive |
 
-Every command accepts `--help` and `--version`.
+Every command accepts `--help` and `--version`. Unprintable characters in filenames are shown escaped, for example `\n`.
 
 ### hash_create
 
@@ -55,6 +55,8 @@ Writes `<filename>.sum` containing the file size and hashes. Quoted glob pattern
 | `-a`, `--algorithm` | Hash to calculate, may be repeated. Default: MD5, SHA1, SHA256 and SHA512 |
 | `-f`, `--force` | Replace existing `.sum` files |
 | `-r`, `--recursive` | Include subdirectories of any directory given |
+
+Only regular files are read, and a `.sum` file which is a symlink is never written to.
 
 For a directory, every file in it except `.sum` files is processed, and files that already have a `.sum` are skipped, so it can be re-run to pick up new files. Naming a file that already has a `.sum` is an error unless `--force` is used.
 
@@ -98,7 +100,9 @@ hash_check -r /path/to/archive
 ... - INFO - Summary: 1 passed, 0 failed, 0 missing
 ```
 
-A file is `False` if its size or any hash differs, or its `.sum` file lists no usable hashes.
+A file is `False` if its size or any hash differs, or its `.sum` file lists no hashes or has any line which can't be used (malformed, unknown algorithm or listed twice). A warning is logged if only MD5 or SHA1 are listed.
+
+A `.sum` file kept next to its data detects corruption, not deliberate tampering.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -180,6 +184,7 @@ A subdirectory is skipped, and left in place, if:
 
 * it is a symlink;
 * it contains another directory;
+* it contains a symlink, named pipe or other special file;
 * it contains a file whose extension is not `bmp`, `gif`, `jpg`, `jpeg`, `pdf`, `png`, `txt` or `webp`;
 * a `.cbz` of the same name already exists.
 

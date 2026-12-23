@@ -18,6 +18,7 @@ import general_utils.compression
 import general_utils.dupfind
 import general_utils.hashes
 import general_utils.utils
+from general_utils.utils import safe_text
 
 # CLI Functions
 logger = logging.getLogger(__name__)
@@ -36,13 +37,26 @@ def new_parser(prog: str, description: str) -> argparse.ArgumentParser:
     )
     return parser
 
+class SafeFormatter(logging.Formatter):
+    """Log formatter which escapes unprintable characters.
+    """
+
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        record.message = safe_text(record.message)
+        return super().formatMessage(record)
+
+    def formatException(self, exc_info) -> str:
+        lines = super().formatException(exc_info).split('\n')
+        return '\n'.join(safe_text(line) for line in lines)
+
 def setup_cli_logging() -> None:
     """Common logging setup function.
     """
-    logging.basicConfig(
-        level=logging.INFO,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        SafeFormatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
     )
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
 
 def expand_filenames(filenames: list[str]) -> list[str]:
     """Expand any glob patterns in a list of filenames.
@@ -96,6 +110,10 @@ def create_one(filename: str, algorithms: list[str], force: bool) -> None:
     """Create the checksum file for a single file.
     """
     logger.info(f"Processing: {filename}")
+    # Reading a named pipe or device could block forever.
+    if not os.path.isfile(filename):
+        raise RuntimeError(safe_text(f"'{filename}' is not a regular file"))
+
     checksum_filename = f"{filename}.{CHECKSUM_SUFFIX}"
     if not force:
         general_utils.hashes.check_checksum_file(filename, CHECKSUM_SUFFIX)
@@ -131,11 +149,18 @@ def hash_create() -> None:
             files = [name]
 
         for curr_file in files:
-            # In a directory, files already done are skipped so it can be re-run.
-            if in_directory and not args.force \
-                    and os.path.exists(f"{curr_file}.{CHECKSUM_SUFFIX}"):
-                counts['skipped'] += 1
-                continue
+            if in_directory:
+                if not os.path.isfile(curr_file):
+                    logger.warning(f"Skipping, not a regular file: {curr_file}")
+                    counts['skipped'] += 1
+                    continue
+
+                # Files already done are skipped so it can be re-run.
+                sum_file = f"{curr_file}.{CHECKSUM_SUFFIX}"
+                if not args.force and os.path.isfile(sum_file) \
+                        and not os.path.islink(sum_file):
+                    counts['skipped'] += 1
+                    continue
 
             try:
                 create_one(curr_file, algorithms, args.force)
@@ -250,7 +275,7 @@ def dupfind() -> None:
     for digest, files in groups.items():
         print(f"Duplicate hash: {digest}")
         for curr_file in files:
-            print(f"  {curr_file}")
+            print(f"  {safe_text(curr_file)}")
         print()
     print(f"{len(groups)} set(s) of duplicates found")
 
@@ -324,8 +349,14 @@ def cbz_skip_reason(directory: str) -> str | None:
         return "symlink"
 
     for entry in sorted(os.listdir(directory)):
-        if os.path.isdir(os.path.join(directory, entry)):
+        path = os.path.join(directory, entry)
+        if os.path.isdir(path):
             return f"contains a sub directory: {entry}"
+
+        # Following a link would archive a file from elsewhere, reading a named
+        # pipe would block forever.
+        if os.path.islink(path) or not os.path.isfile(path):
+            return f"not a regular file: {entry}"
 
         extension = os.path.splitext(entry)[1].lstrip('.').lower()
         if extension not in CBZ_EXTENSIONS:
@@ -349,21 +380,23 @@ def bulk_cbz() -> None:
         try:
             reason = cbz_skip_reason(full_path)
             if reason:
-                print(f"Skipping dir: '{sub_dir}' ({reason})")
+                print(safe_text(f"Skipping dir: '{sub_dir}' ({reason})"))
                 continue
 
             if args.dry_run:
                 action = "keep" if args.keep else "delete"
-                print(f"Would create '{sub_dir}.cbz' and {action} '{sub_dir}'")
+                print(safe_text(
+                    f"Would create '{sub_dir}.cbz' and {action} '{sub_dir}'"
+                ))
                 continue
 
             general_utils.archive.zipdir(full_path, file_ext='cbz')
             general_utils.archive.verify_zip(f"{full_path}.cbz", full_path)
             if not args.keep:
                 shutil.rmtree(full_path)
-            print(f"Dir: '{sub_dir}' Done")
+            print(safe_text(f"Dir: '{sub_dir}' Done"))
         except (OSError, ValueError, zipfile.BadZipFile) as exc:
-            print(f"Error with dir '{sub_dir}': {exc}")
+            print(safe_text(f"Error with dir '{sub_dir}': {exc}"))
             failed = True
 
     if failed:

@@ -7,9 +7,11 @@ import datetime
 import itertools
 import logging
 import os
-import pprint
 import subprocess
 import tempfile
+
+# Local imports
+from general_utils.utils import safe_text
 
 # Global definitions
 logger = logging.getLogger(__name__)
@@ -45,7 +47,8 @@ compression_algos = {
     # https://web.mit.edu/outland/arch/i386_rhel4/build/p7zip-current/DOCS/MANUAL/switches/method.htm
     '7z': {
         'ext': '7z',
-        'extra_args': ['a','-t7z',],
+        # -spd: don't treat * and ? in the filename as wildcards.
+        'extra_args': ['a','-t7z','-spd',],
         'params': {
             'compression type': [
                 '-m0=lzma2',
@@ -86,13 +89,16 @@ def compare_compression(filename: str, compression_algo: str | None = None) -> N
     """
 
     orig_size = os.stat(filename).st_size
-    print(f"Original file '{filename} => {orig_size:,}")
+    print(safe_text(f"Original file '{filename} => {orig_size:,}"))
+
+    # A full path can't be mistaken for an option (-x) or a list file (@x).
+    input_path = os.path.abspath(filename)
 
     for cmd,data in compression_algos.items():
         if compression_algo is not None and cmd != compression_algo:
             continue
 
-        logger.info(f"Testing: {cmd} => {pprint.pformat(data['params'])}")
+        logger.info(f"Testing: {cmd} => {data['params']}")
 
         permutations = [list(x) for x in itertools.product(*data['params'].values())]
         for curr_param_v in permutations:
@@ -103,7 +109,7 @@ def compare_compression(filename: str, compression_algo: str | None = None) -> N
             # so that no existing file can be touched.
             with tempfile.TemporaryDirectory(
                 prefix='.compress_compare-',
-                dir=os.path.dirname(os.path.abspath(filename)),
+                dir=os.path.dirname(input_path),
             ) as tmp_dir:
                 output_fname = os.path.join(tmp_dir, f"output.{data['ext']}")
                 to_stdout = 'output' not in data
@@ -111,7 +117,7 @@ def compare_compression(filename: str, compression_algo: str | None = None) -> N
                 cli.extend(data['extra_args'])
                 if not to_stdout:
                     cli.append(output_fname)
-                cli.extend([*cleaned_curr_param_v, filename ])
+                cli.extend([*cleaned_curr_param_v, input_path ])
 
                 start = datetime.datetime.now()
                 if to_stdout:
@@ -126,7 +132,8 @@ def compare_compression(filename: str, compression_algo: str | None = None) -> N
 
                 if result.returncode != 0:
                     logger.error(f"Error encoding: {cli}")
-                    logger.error(f"stdout: {result.stdout}\nstderr: {result.stderr}")
+                    logger.error(f"stdout: {result.stdout}")
+                    logger.error(f"stderr: {result.stderr}")
                     continue
 
                 curr_stat = os.stat(output_fname).st_size

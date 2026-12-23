@@ -5,8 +5,14 @@ import functools
 import hashlib
 import logging
 import os
+import secrets
+
+# Local imports
+from general_utils.utils import safe_text
 
 logger = logging.getLogger(__name__)
+
+WEAK_ALGORITHMS = {'md5', 'sha1', 'md5-sha1'}
 
 def available_algorithms() -> set[str]:
     """Hash algorithms which can be used in checksum files.
@@ -47,7 +53,7 @@ def check_hash_single(filename: str, checksum_suffix: str = 'sum',
                 parts = curr_line.split(':')
                 if len(parts) != 2:
                     logger.error(f"Invalid checksum specification found on line: '{curr_line}'")
-                    continue
+                    return False
 
                 curr_algorithm = parts[0].strip().lower()
 
@@ -57,7 +63,11 @@ def check_hash_single(filename: str, checksum_suffix: str = 'sum',
 
                 if curr_algorithm not in available_algorithms():
                     logger.error(f"Sorry but hash algorithm '{curr_algorithm}' is not available")
-                    continue
+                    return False
+
+                if curr_algorithm in hashes:
+                    logger.error(f"Hash '{curr_algorithm}' is listed more than once")
+                    return False
 
                 hashes[curr_algorithm] = {
                     'hash_saved': parts[1].strip().lower(),
@@ -81,6 +91,11 @@ def check_hash_single(filename: str, checksum_suffix: str = 'sum',
             f"{os.path.getsize(filename)} bytes, should be {saved_size}"
         )
         return False
+
+    if set(hashes) <= WEAK_ALGORITHMS:
+        logger.warning(
+            f"Only weak hashes ({', '.join(hashes)}) listed in: {sum_filename}"
+        )
 
     with open(filename, 'rb') as f:
         for block in iter(functools.partial(f.read, read_block_size), b''):
@@ -111,8 +126,19 @@ def create_sum_file(checksum_filename: str, checksums: dict, filesize: int) -> N
         checksums (dict): _description_
         filesize (int): _description_
     """
+    # Writing to a symlink would change whatever it points at.
+    if os.path.islink(checksum_filename):
+        raise RuntimeError(safe_text(
+            f"Checksum file '{checksum_filename}' is a symlink, not writing to it"
+        ))
+
+    # Write to a new file and move it into place, which never follows a link
+    # and never leaves a partial checksum file.
+    tmp_filename = os.path.join(
+        os.path.dirname(checksum_filename), f".{secrets.token_hex(8)}.tmp"
+    )
     try:
-        with open(checksum_filename, 'w', encoding='utf-8') as checksum_file:
+        with open(tmp_filename, 'x', encoding='utf-8') as checksum_file:
             # Write the filesize
             checksum_file.write(f"SIZE : {filesize}\n")
             # Now write the hashes and the values
@@ -120,10 +146,13 @@ def create_sum_file(checksum_filename: str, checksums: dict, filesize: int) -> N
                 f"{hash_name.upper()} : {hash_data['hash_calculated']}\n"
                 for hash_name,hash_data in checksums.items()
             )
-    except Exception as exc:
+        os.replace(tmp_filename, checksum_filename)
+    except BaseException as exc:
         logger.error(
             f"Error writing checksum file '{checksum_filename}' - {exc}"
         )
+        if os.path.exists(tmp_filename):
+            os.remove(tmp_filename)
         raise
 
 def calculate_hashes(filename: str,
@@ -162,8 +191,8 @@ def check_checksum_file(filename: str, suffix: str) -> str:
     '''
     checksum_filename = f"{filename}.{suffix}"
 
-    if os.path.exists(checksum_filename):
-        msg = f"Checksum file '{checksum_filename}' already exists"
+    if os.path.lexists(checksum_filename):
+        msg = safe_text(f"Checksum file '{checksum_filename}' already exists")
         # logger.error(msg)
         raise RuntimeError(msg)
 

@@ -42,3 +42,14 @@ def list_files(directory: str, recursive: bool = False,
             dirs.clear()
 
     return sorted(found)
+
+def safe_text(text: str) -> str:
+    """Escape unprintable characters, so that text can't forge or corrupt output.
+
+    Filenames may hold newlines, terminal control codes or bytes which are not
+    valid UTF-8.
+    """
+    return ''.join(
+        c if c.isprintable() else c.encode('unicode_escape').decode('ascii')
+        for c in str(text)
+    )
