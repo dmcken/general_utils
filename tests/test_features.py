@@ -111,6 +111,6 @@ def test_bad_archive_keeps_directory(monkeypatch, library):
 
     monkeypatch.setattr(zipfile.ZipFile, 'write', write_nothing)
 
-    assert run(monkeypatch, 'bulk_cbz', library) == 1
+    assert run(monkeypatch, 'bulk_cbz', '--yes', library) == 1
     assert (library / 'issue' / '001.jpg').exists()
     assert not (library / 'issue.cbz').exists()

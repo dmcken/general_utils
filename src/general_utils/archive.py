@@ -119,3 +119,35 @@ def verify_zip(zip_file: str, dir_path: str) -> None:
     except BaseException:
         os.remove(zip_file)
         raise
+
+def snapshot(dir_path: str) -> dict[str, tuple[int, int]]:
+    """Record the size and modification time of the files in a flat directory.
+    """
+    result = {}
+    for entry in os.scandir(dir_path):
+        stat = entry.stat(follow_symlinks=False)
+        result[entry.name] = (stat.st_size, stat.st_mtime_ns)
+
+    return result
+
+def remove_archived(dir_path: str, archived: dict[str, tuple[int, int]]) -> None:
+    """Remove a flat directory, but only if nothing changed since the snapshot.
+
+    Only the files listed are deleted, anything else makes the removal of the
+    directory fail.
+
+    Args:
+        dir_path (str): Directory to remove.
+        archived (dict): snapshot() taken before the directory was archived.
+
+    Raises:
+        OSError: A file was added or changed.
+    """
+    if snapshot(dir_path) != archived:
+        raise OSError("files changed while archiving, directory kept")
+
+    for name in archived:
+        os.remove(os.path.join(dir_path, name))
+
+    # Fails if a file appeared after the check above.
+    os.rmdir(dir_path)

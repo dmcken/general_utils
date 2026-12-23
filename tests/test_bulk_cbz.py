@@ -9,7 +9,7 @@ from general_utils import archive, cli
 
 
 def run(monkeypatch, path):
-    monkeypatch.setattr(sys, 'argv', ['bulk_cbz', str(path)])
+    monkeypatch.setattr(sys, 'argv', ['bulk_cbz', '--yes', str(path)])
     cli.bulk_cbz()
 
 

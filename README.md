@@ -159,20 +159,25 @@ Original file 'disk.qcow2 => 1,288,895
 | zstd | -19 | 55,493 | 4.3055% | 0:00:00.574962 |
 ```
 
+An empty file can't be compared. Algorithms whose program isn't installed are skipped. The exit status is 1 if anything could not be tested.
+
 Output is written to a temporary directory next to the input, which needs to be writable, and removed afterwards. Existing files are not touched.
 
 ### bulk_cbz
 
 ```
-bulk_cbz [-n] [-k] path
+bulk_cbz [-n] [-k] [-y] path
 ```
 
 For each immediate subdirectory of `path`, creates `<path>/<subdirectory>.cbz`, checks that the archive is intact and complete, and then **deletes the subdirectory**.
+
+Before deleting anything it lists the subdirectories and asks for confirmation. A subdirectory whose files change while it is being archived is kept and reported as an error.
 
 | Option | Effect |
 | --- | --- |
 | `-n`, `--dry-run` | Show what would be done without changing anything |
 | `-k`, `--keep` | Keep the subdirectories |
+| `-y`, `--yes` | Delete without asking, for use in scripts |
 
 ```bash
 bulk_cbz --dry-run /path/to/comics
@@ -192,7 +197,7 @@ A subdirectory is skipped, and left in place, if:
 * it contains a file whose extension is not `bmp`, `gif`, `jpg`, `jpeg`, `pdf`, `png`, `txt` or `webp`;
 * a `.cbz` of the same name already exists.
 
-The exit status is 1 if any subdirectory could not be archived. Skipped ones don't count.
+The exit status is 1 if any subdirectory could not be archived, or the deletion was not confirmed. Skipped ones don't count.
 
 ## Development
 

@@ -7,6 +7,7 @@ import datetime
 import itertools
 import logging
 import os
+import shutil
 import subprocess
 import tempfile
 
@@ -84,11 +85,22 @@ compression_algos = {
 }
 
 
-def compare_compression(filename: str, compression_algo: str | None = None) -> None:
+def compare_compression(filename: str, compression_algo: str | None = None) -> bool:
     """Compare compression algorithms.
+
+    Returns:
+        bool: False if anything could not be tested.
     """
+    if not os.path.isfile(filename):
+        logger.error(f"Not a file: {filename}")
+        return False
 
     orig_size = os.stat(filename).st_size
+    if orig_size == 0:
+        logger.error(f"File is empty, nothing to compare: {filename}")
+        return False
+
+    success = True
     print(safe_text(f"Original file '{filename} => {orig_size:,}"))
 
     # A full path can't be mistaken for an option (-x) or a list file (@x).
@@ -96,6 +108,11 @@ def compare_compression(filename: str, compression_algo: str | None = None) -> N
 
     for cmd,data in compression_algos.items():
         if compression_algo is not None and cmd != compression_algo:
+            continue
+
+        if shutil.which(cmd) is None:
+            logger.error(f"Skipping {cmd}, it is not installed")
+            success = False
             continue
 
         logger.info(f"Testing: {cmd} => {data['params']}")
@@ -134,9 +151,12 @@ def compare_compression(filename: str, compression_algo: str | None = None) -> N
                     logger.error(f"Error encoding: {cli}")
                     logger.error(f"stdout: {result.stdout}")
                     logger.error(f"stderr: {result.stderr}")
+                    success = False
                     continue
 
                 curr_stat = os.stat(output_fname).st_size
 
             percentage = (float(curr_stat) / orig_size) * 100
             print(f"| {cmd} | {' , '.join(cleaned_curr_param_v)} | {curr_stat:,} | {percentage:.4f}% | {end - start} |")
+
+    return success

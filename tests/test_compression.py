@@ -23,3 +23,22 @@ def test_existing_files_untouched(tmp_path, capsys, algo):
     assert source.read_bytes() == b'abc' * 1000
     assert sorted(tmp_path.iterdir()) == sorted([source, existing])
     assert f'| {algo} |' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('content', [b'', None])
+def test_empty_or_missing_file(tmp_path, caplog, content):
+    source = tmp_path / 'data'
+    if content is not None:
+        source.write_bytes(content)
+
+    assert not compression.compare_compression(str(source))
+    assert caplog.records
+
+
+def test_missing_tool(tmp_path, monkeypatch, caplog):
+    source = tmp_path / 'data'
+    source.write_bytes(b'abc')
+    monkeypatch.setattr(compression.shutil, 'which', lambda _cmd: None)
+
+    assert not compression.compare_compression(str(source))
+    assert 'xz, it is not installed' in caplog.text

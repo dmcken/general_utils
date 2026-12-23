@@ -7,7 +7,6 @@ import argparse
 import glob
 import logging
 import os
-import shutil
 import sys
 import zipfile
 
@@ -338,10 +337,11 @@ def compress_compare() -> None:
 
     print(f"Params: {config}")
 
-    general_utils.compression.compare_compression(
+    if not general_utils.compression.compare_compression(
         config['filename'],
         config['compression'],
-    )
+    ):
+        sys.exit(1)
 
 # Bulk CBZ - Start
 
@@ -357,6 +357,10 @@ def parse_arguments_bulk_cbz() -> argparse.Namespace:
     parser.add_argument(
         '-k', '--keep', action='store_true',
         help="Keep the directories after archiving them",
+    )
+    parser.add_argument(
+        '-y', '--yes', action='store_true',
+        help="Don't ask before deleting directories",
     )
     return parser.parse_args()
 
@@ -386,37 +390,80 @@ def cbz_skip_reason(directory: str) -> str | None:
 
     return None
 
+def confirm(question: str) -> bool:
+    """Ask a yes / no question, anything but yes is a no.
+    """
+    try:
+        answer = input(f"{question} [y/N] ")
+    except EOFError:
+        print("\nNo answer, use --yes to run without asking")
+        return False
+
+    return answer.strip().lower() in ['y', 'yes']
+
+def archive_directory(full_path: str, keep: bool) -> None:
+    """Archive a single directory to <directory>.cbz and remove it.
+    """
+    before = general_utils.archive.snapshot(full_path)
+    general_utils.archive.zipdir(full_path, file_ext='cbz')
+    general_utils.archive.verify_zip(f"{full_path}.cbz", full_path)
+    if not keep:
+        general_utils.archive.remove_archived(full_path, before)
+
 def bulk_cbz() -> None:
     '''Bulk CBZ directories.
 
-    Exits with status 1 if any directory could not be archived.
+    Exits with status 1 if any directory could not be archived, or the deletion
+    was not confirmed.
     '''
     args = parse_arguments_bulk_cbz()
     failed = False
+    base_path = os.path.abspath(args.path)
 
+    def report_error(sub_dir: str, exc: Exception) -> None:
+        nonlocal failed
+        print(safe_text(f"Error with dir '{sub_dir}': {exc}"))
+        failed = True
+
+    def skip_reason(sub_dir: str) -> str | None:
+        reason = cbz_skip_reason(os.path.join(base_path, sub_dir))
+        if reason:
+            print(safe_text(f"Skipping dir: '{sub_dir}' ({reason})"))
+        return reason
+
+    # Find everything to be done first, so that it can be confirmed.
+    to_archive = []
     for sub_dir in general_utils.utils.get_immediate_subdirectories(args.path):
-        full_path = os.path.join(os.path.abspath(args.path), sub_dir)
         try:
-            reason = cbz_skip_reason(full_path)
-            if reason:
-                print(safe_text(f"Skipping dir: '{sub_dir}' ({reason})"))
-                continue
+            if not skip_reason(sub_dir):
+                to_archive.append(sub_dir)
+        except OSError as exc:
+            report_error(sub_dir, exc)
 
-            if args.dry_run:
-                action = "keep" if args.keep else "delete"
-                print(safe_text(
-                    f"Would create '{sub_dir}.cbz' and {action} '{sub_dir}'"
-                ))
-                continue
+    if args.dry_run:
+        action = "keep" if args.keep else "delete"
+        for sub_dir in to_archive:
+            print(safe_text(
+                f"Would create '{sub_dir}.cbz' and {action} '{sub_dir}'"
+            ))
+        to_archive = []
+    elif to_archive and not args.keep and not args.yes:
+        print(safe_text(f"Will archive and then DELETE, under '{base_path}':"))
+        for sub_dir in to_archive:
+            print(safe_text(f"  {sub_dir}"))
+        if not confirm(f"Continue with {len(to_archive)} directories?"):
+            print("Nothing changed")
+            sys.exit(1)
 
-            general_utils.archive.zipdir(full_path, file_ext='cbz')
-            general_utils.archive.verify_zip(f"{full_path}.cbz", full_path)
-            if not args.keep:
-                shutil.rmtree(full_path)
+    for sub_dir in to_archive:
+        try:
+            # Checked again as things may have changed while waiting.
+            if skip_reason(sub_dir):
+                continue
+            archive_directory(os.path.join(base_path, sub_dir), args.keep)
             print(safe_text(f"Dir: '{sub_dir}' Done"))
         except (OSError, ValueError, zipfile.BadZipFile) as exc:
-            print(safe_text(f"Error with dir '{sub_dir}': {exc}"))
-            failed = True
+            report_error(sub_dir, exc)
 
     if failed:
         sys.exit(1)
