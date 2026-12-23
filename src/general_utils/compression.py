@@ -119,7 +119,7 @@ def compare_compression(filename: str, compression_algo: str = None) -> None:
 
             curr_stat = os.stat(output_fname).st_size
             percentage = (float(curr_stat) / orig_size) * 100
-            print(f"| {cmd} | {" , ".join(cleaned_curr_param_v)} | {curr_stat:,} | {percentage:.4f}% | {end - start} |")
+            print(f"| {cmd} | {' , '.join(cleaned_curr_param_v)} | {curr_stat:,} | {percentage:.4f}% | {end - start} |")
             os.remove(output_fname)
 
     return

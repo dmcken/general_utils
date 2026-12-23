@@ -7,10 +7,10 @@ build-backend = "hatchling.build"
 allow-direct-references = true
 
 [tool.hatch.version]
-path = "src/__init__.py"
+path = "src/general_utils/__init__.py"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.hatch.build.targets.wheel]
+packages = ["src/general_utils"]
 
 [project]
 name="general_utils"
@@ -19,7 +19,7 @@ authors = [
   { name="David Mc Ken", email="david.mcken@codepro.guru" },
 ]
 description="Video processing utilities"
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 classifiers = [
   "Programming Language :: Python :: 3",
   "License :: OSI Approved :: MIT License",
@@ -35,8 +35,8 @@ Homepage = "https://github.com/dmcken/general_utils"
 Issues = "https://github.com/dmcken/general_utils/issues"
 
 [project.scripts]
-bulk_cbz          = "cli:bulk_cbz"
-compress_compare  = "cli:compress_compare"
-hash_check        = "cli:hash_check"
-hash_create       = "cli:hash_create"
+bulk_cbz          = "general_utils.cli:bulk_cbz"
+compress_compare  = "general_utils.cli:compress_compare"
+hash_check        = "general_utils.cli:hash_check"
+hash_create       = "general_utils.cli:hash_create"
 
